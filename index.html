@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Amy’s 2026</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:light-dark(#f5f1eb,#1d1a18);color:light-dark(#2b2725,#f1ebe4);font:16px/1.5 Georgia,serif;padding:24px}
+form{width:min(360px,100%);text-align:center}
+h1{font-weight:400;font-size:clamp(40px,10vw,64px);line-height:1;margin:0 0 6px}
+h1 em{font-style:italic}
+p{margin:0 0 22px;opacity:.7;font:14px/1.5 ui-monospace,Menlo,monospace}
+input,button{width:100%;font:16px ui-monospace,Menlo,monospace;padding:13px 14px;border-radius:999px;border:1px solid light-dark(#cfc5ba,#4a423d);background:light-dark(#fff,#2b2725);color:inherit}
+input:focus-visible,button:focus-visible{outline:2px solid #c9a34c;outline-offset:2px}
+button{margin-top:10px;cursor:pointer;background:light-dark(#2b2725,#f1ebe4);color:light-dark(#f5f1eb,#1d1a18);border:0}
+button[disabled]{opacity:.6;cursor:progress}
+#msg{min-height:1.5em;margin:14px 0 0;opacity:.85}
+</style>
+</head>
+<body>
+<form id="f" autocomplete="off">
+  <h1>Amy’s <em>2026</em></h1>
+  <p>This recap is private. Enter the password to open it.</p>
+  <label for="pw" style="position:absolute;left:-9999px">Password</label>
+  <input id="pw" type="password" placeholder="password" required autofocus>
+  <button id="go">Open</button>
+  <p id="msg" role="status" aria-live="polite"></p>
+</form>
+<script>
+const $ = id => document.getElementById(id), CACHE = 'recap-app';
+const say = t => $('msg').textContent = t;
+
+async function unlocked() {
+  const c = await caches.open(CACHE), root = new URL('app/', location.href).pathname;
+  const [have, now] = await Promise.all([c.match(root + '.version').then(r => r && r.text()), fetch('version.txt', { cache: 'no-store' }).then(r => r.text()).catch(() => null)]);
+  if (have && now && have.trim() !== now.trim()) { await caches.delete(CACHE); return false; }
+  return !!(await c.match(root + 'index.html'));
+}
+async function launch() {
+  await navigator.serviceWorker.register('sw.js');
+  await navigator.serviceWorker.ready;
+  location.replace('app/index.html');
+}
+
+if (!('serviceWorker' in navigator) || !('caches' in self) || !crypto.subtle) {
+  say('This browser can’t open the recap (private browsing may block it). Try a normal Safari or Chrome window.');
+  $('go').disabled = true;
+} else {
+  unlocked().then(ok => { if (ok) { say('Opening…'); launch(); } });
+}
+
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('go').disabled = true; say('Unlocking…');
+  try {
+    const buf = new Uint8Array(await (await fetch('payload.bin', { cache: 'no-store' })).arrayBuffer());
+    if (new TextDecoder().decode(buf.slice(0, 4)) !== 'RCP1') throw new Error('bad file');
+    const salt = buf.slice(4, 20), iv = buf.slice(20, 32), ct = buf.slice(32);
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode($('pw').value), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    let plain;
+    try { plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct)); }
+    catch { say('That password didn’t work.'); $('go').disabled = false; $('pw').select(); return; }
+    const n = new DataView(plain.buffer).getUint32(0), man = JSON.parse(new TextDecoder().decode(plain.slice(4, 4 + n)));
+    const body = 4 + n, root = new URL('app/', location.href).pathname;
+    const ver = await fetch('version.txt', { cache: 'no-store' }).then(r => r.text()).catch(() => '');
+    await caches.delete(CACHE);
+    const c = await caches.open(CACHE);
+    await c.put(root + '.version', new Response(ver));
+    await Promise.all(man.map(f => c.put(root + f.p, new Response(plain.slice(body + f.o, body + f.o + f.n), { headers: { 'Content-Type': f.t } }))));
+    say('Opening…'); await launch();
+  } catch (err) {
+    say('Something went wrong loading the recap. Please try again.'); $('go').disabled = false;
+  }
+});
+</script>
+</body>
+</html>
